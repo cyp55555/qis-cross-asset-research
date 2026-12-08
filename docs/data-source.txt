@@ -1,0 +1,5 @@
+Yahoo Finance | dividend- and split-adjusted daily ETF closes via yfinance
+First date: 2015-01-02
+Last date: 2025-12-31
+Common trading sessions: 2766
+Assets: SPY, EFA, IEF, LQD, HYG, GLD, DBC, UUP
