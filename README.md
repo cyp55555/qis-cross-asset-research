@@ -6,6 +6,16 @@
 
 **Status:** AI-assisted research prototype. The deterministic demonstration uses seeded simulated data, not actual ETF returns. A real-market download mode is included but has not been validated. No confidential employer data is used.
 
+## Start here — reviewer guide
+
+[Interactive dashboard (download HTML and open locally)](docs/index.html) · [Research outputs](docs) · [Source code](research.py) · [Verified automated build](https://github.com/cyp55555/qis-cross-asset-research/actions/runs/48147955408)
+
+The two charts below show the deterministic simulated-data demo. The full interactive dashboard explains eight research stages.
+
+![Simulated-data cumulative performance and benchmark](docs/performance.png)
+
+![Simulated-data dynamic allocation](docs/allocation.png)
+
 ## Research at a glance
 
 1. **Universe:** SPY (US equities), EFA (developed ex-US equities), IEF (US Treasury bonds), GLD (gold), DBC (commodities).
@@ -31,7 +41,7 @@
 
 [Full metrics](docs/metrics.csv) · [Parameter and cost sensitivity](docs/robustness.csv) · [Python research engine](research.py) · [Dashboard source](dashboard.py) · [Unit tests](tests/test_research.py)
 
-The [automated build](https://github.com/cyp55555/qis-cross-asset-research/actions) generates the eight-chart HTML dashboard and static preview charts. After a successful build, download `docs/index.html` and open it locally, or enable GitHub Pages from the `main` branch, `/docs` folder.
+The [automated build](https://github.com/cyp55555/qis-cross-asset-research/actions) successfully ran all eight unit tests and generated the eight-chart HTML dashboard and static preview charts. Download [docs/index.html](docs/index.html) and open it locally, or enable GitHub Pages from the `main` branch, `/docs` folder.
 
 ## Methodology
 
