@@ -17,6 +17,22 @@
 7. **Evaluation:** CAGR, annualised volatility, Sharpe (zero risk-free rate), maximum drawdown, daily historical 95% VaR; monthly equal-weight benchmark with identical execution assumptions.
 8. **Robustness:** fixed specification, 2023–2025 holdout, sensitivity grid of 42/63/126-day momentum windows and 0/5/15/30 bps costs.
 
+## Results at a glance — simulated holdout, 2023–2025
+
+| Metric | QIS prototype | Equal-weight benchmark |
+|---|---:|---:|
+| CAGR | 10.72% | 15.02% |
+| Annualised volatility | 8.68% | 10.77% |
+| Sharpe ratio | 1.22 | 1.35 |
+| Maximum drawdown | -9.15% | -11.16% |
+| Daily 95% VaR | 0.87% | 1.07% |
+
+**Interpretation:** the model reduces volatility and drawdown in the simulated holdout, but gives up return and Sharpe. This is not evidence of live investment performance.
+
+[Full metrics](docs/metrics.csv) · [Parameter and cost sensitivity](docs/robustness.csv) · [Python research engine](research.py) · [Dashboard source](dashboard.py) · [Unit tests](tests/test_research.py)
+
+The [automated build](https://github.com/cyp55555/qis-cross-asset-research/actions) generates the eight-chart HTML dashboard and static preview charts. After a successful build, download `docs/index.html` and open it locally, or enable GitHub Pages from the `main` branch, `/docs` folder.
+
 ## Methodology
 
 Momentum = P(t)/P(t-L) - 1. Eligible scores = 1/max(realised volatility, 1%). Normalise scores to sum to one or hold cash if none qualify. Estimate annualised portfolio volatility as sqrt(w' Σ w), then scale risky weights by min(1, 0.10 / risk). No leverage or short positions; cash earns zero.
