@@ -1,90 +1,129 @@
-"""Reproducible cross-asset allocation prototype. Demo inputs are simulated, not market data."""
+"""Cross-asset systematic index research using adjusted historical ETF prices."""
 from pathlib import Path
-import argparse
+import argparse, time
 import numpy as np
 import pandas as pd
 
-ASSETS = ['SPY','EFA','IEF','GLD','DBC']
-START, END, HOLDOUT = '2015-01-01','2025-12-31','2023-01-01'
-ROOT = Path(__file__).resolve().parent
+ROOT=Path(__file__).resolve().parent
+UNIVERSE={'SPY':'US equities','EFA':'Developed ex-US equities','IEF':'US Treasury bonds','LQD':'Investment-grade credit','HYG':'High-yield credit','GLD':'Gold','DBC':'Commodities','UUP':'US dollar'}
+ASSETS=list(UNIVERSE)
+START='2015-01-01'; END='2026-01-01'; HOLDOUT='2023-01-01'
+STRATEGIES=['Equal Weight','Cross-Asset Momentum','Risk Parity','Volatility Targeting','Adaptive Multi-Asset QIS']
 
-def demo_prices():
-    rng=np.random.default_rng(42)
-    idx=pd.bdate_range(START,END)
-    corr=np.array([[1,.75,-.15,.10,.35],[.75,1,-.10,.15,.4],[-.15,-.10,1,.20,-.15],[.10,.15,.20,1,.2],[.35,.4,-.15,.2,1]])
-    vol=np.array([.18,.19,.075,.16,.22]); mu=np.array([.075,.06,.025,.04,.035])
-    z=rng.multivariate_normal(np.zeros(5),corr,size=len(idx))
-    logret=mu/252+z*vol/np.sqrt(252)
-    # Deliberately artificial stress periods for testing the mechanics.
-    for a,b,shock,scale in [('2018-09-01','2018-12-31',[-.0009,-.001,.00025,.0002,-.0008],1.3),('2020-02-15','2020-04-15',[-.004,-.003,.0002,.0002,-.004],2.1),('2022-01-01','2022-10-31',[-.0008,-.0009,-.00065,.0001,.001],1.4)]:
-        mask=(idx>=a)&(idx<=b); logret[mask]=logret[mask]*scale+np.array(shock)
-    return pd.DataFrame(100*np.exp(np.cumsum(logret,axis=0)),index=idx,columns=ASSETS)
+def validate_prices(p, full=True):
+    p=p.copy(); p.index=pd.to_datetime(p.index).tz_localize(None); p=p.sort_index()
+    if p.index.has_duplicates or not set(ASSETS).issubset(p.columns): raise ValueError('Unique dates and all eight assets are required')
+    p=p.loc[:,ASSETS].apply(pd.to_numeric,errors='raise')
+    missing=p.isna().sum().to_dict()
+    if any(v>max(5,.01*len(p)) for v in missing.values()): raise ValueError(f'Excess missing prices: {missing}')
+    p=p.dropna()
+    if len(p)<250 or not np.isfinite(p.values).all() or (p<=0).any().any(): raise ValueError('Invalid or insufficient adjusted prices')
+    if full and (len(p)<2500 or p.index[0]>pd.Timestamp('2015-01-09') or p.index[-1]<pd.Timestamp('2025-12-29')): raise ValueError('Incomplete 2015–2025 history')
+    if (p.pct_change().abs()>0.50).any().any(): raise ValueError('Price jump above 50%; investigate source data')
+    return p
 
 def market_prices():
     import yfinance as yf
-    raw=yf.download(ASSETS,start=START,end='2026-01-01',auto_adjust=True,progress=False)
-    return validate_prices(raw['Close'].reindex(columns=ASSETS))
+    error=None
+    for attempt in range(3):
+        try:
+            raw=yf.download(ASSETS,start=START,end=END,auto_adjust=True,repair=True,threads=False,progress=False,timeout=30)
+            p=validate_prices(raw['Close'])
+            print('Source: Yahoo Finance adjusted close; rows:',len(p),'start:',p.index[0],'end:',p.index[-1],flush=True)
+            return p
+        except Exception as e:
+            error=e; print(f'Download attempt {attempt+1}: {e}',flush=True)
+            if attempt<2: time.sleep(8*(attempt+1))
+    raise RuntimeError('Historical market data unavailable; supply a licensed adjusted-price CSV. No alternative fabricated results are generated.') from error
 
-def validate_prices(p):
-    p=p.copy().sort_index(); p.index=pd.to_datetime(p.index).tz_localize(None)
-    if p.index.has_duplicates or not set(ASSETS).issubset(p.columns): raise ValueError('Unique dates and all five assets required')
-    p=p[ASSETS].dropna()
-    if len(p)<300 or not np.isfinite(p.values).all() or (p<=0).any().any(): raise ValueError('Invalid or insufficient adjusted prices')
-    return p
+def regular_cov(r):
+    cov=r.cov().to_numpy()*252
+    return .9*cov+.1*np.diag(np.diag(cov))+np.eye(len(cov))*1e-8
 
-def signals(p,lookback=63):
-    return p.pct_change(lookback),p.pct_change().rolling(21).std()*np.sqrt(252)
+def risk_parity(cov):
+    # Solve x_i (Sigma x)_i = b_i by cyclic coordinate descent;
+    # normalising x preserves equal percentage risk contributions.
+    n=len(cov); b=1/n
+    x=np.sqrt(b/np.diag(cov))
+    for _ in range(1000):
+        old=x.copy()
+        for i in range(n):
+            a=cov[i,i]; c=cov[i]@x-a*x[i]
+            x[i]=2*b/(c+np.sqrt(c*c+4*a*b))
+        if np.max(np.abs(x-old))<1e-10: break
+    rc=x*(cov@x); rc/=rc.sum()
+    if np.max(np.abs(rc-b))>1e-5: raise ValueError('Risk parity convergence failure')
+    return x/x.sum()
 
-def targets(p,lookback=63,target_vol=.10,benchmark=False):
-    r=p.pct_change(); mom,vol=signals(p,lookback); out={}
-    dates=p.groupby(p.index.to_period('M')).tail(1).index
-    for t in dates:
-        loc=p.index.get_loc(t)
-        if loc<max(lookback,63) or loc+1>=len(p): continue
-        if benchmark: w=np.repeat(1/len(ASSETS),len(ASSETS))
+def scale_risk(w,cov,target):
+    risk=np.sqrt(max(0,float(w@cov@w)))
+    return w*min(1,target/risk) if risk>0 else w.copy()
+
+def targets(p,strategy,lookback=63,target_vol=.10):
+    if strategy not in STRATEGIES: raise ValueError('Unknown strategy')
+    r=p.pct_change(); mom=p.pct_change(lookback); sma=p.SPY.rolling(200).mean(); out={}
+    for t in p.groupby(p.index.to_period('M')).tail(1).index:
+        i=p.index.get_loc(t)
+        if i<max(200,lookback,63) or i+1>=len(p): continue
+        n=len(ASSETS); eq=np.ones(n)/n
+        cov=regular_cov(r.loc[:t].tail(63))
+        positive=(mom.loc[t].to_numpy()>0)
+        if strategy=='Equal Weight': w=eq
+        elif strategy=='Cross-Asset Momentum':
+            w=positive.astype(float); w/=max(1,w.sum())
+        elif strategy=='Risk Parity': w=risk_parity(cov)
+        elif strategy=='Volatility Targeting': w=scale_risk(eq,cov,target_vol)
         else:
-            score=(mom.loc[t]>0).astype(float)/vol.loc[t].clip(lower=.01)
-            w=(score/score.sum()).fillna(0).to_numpy() if score.sum()>0 else np.zeros(len(ASSETS))
-            cov=r.loc[:t].tail(63).cov().to_numpy()*252
-            exante=np.sqrt(max(0,float(w@cov@w)))
-            if exante>0: w*=min(1,target_vol/exante)
-        out[p.index[loc+1]]=w
+            w=np.zeros(n)
+            if positive.any():
+                w[positive]=risk_parity(cov[np.ix_(positive,positive)])
+                regime=target_vol if p.SPY.loc[t]>=sma.loc[t] else .7*target_vol
+                w=scale_risk(w,cov,regime)
+        # Month-end information, trade at following available close.
+        out[p.index[i+1]]=w
     return pd.DataFrame.from_dict(out,orient='index',columns=ASSETS)
 
-def backtest(p,lookback=63,target_vol=.10,cost_bps=5,benchmark=False):
-    tar=targets(p,lookback,target_vol,benchmark); rets=p.pct_change().fillna(0)
+def backtest(p,strategy,lookback=63,target_vol=.10,cost_bps=5):
+    tar=targets(p,strategy,lookback,target_vol)
+    if tar.empty: raise ValueError('No trading dates after warm-up')
     w=np.zeros(len(ASSETS)); rows=[]; weights=[]
-    for t,rr in rets.iterrows():
+    for t,rr in p.pct_change().fillna(0).iterrows():
         rr=rr.to_numpy(); gross=float(w@rr); drift=w*(1+rr)/(1+gross)
         trade=0.
         if t in tar.index:
             new=tar.loc[t].to_numpy(); trade=float(np.abs(new-drift).sum()); w=new
         else: w=drift
         cost=trade*cost_bps/10000
-        net=(1+gross)*(1-cost)-1
-        rows.append((gross,net,trade,cost)); weights.append(w.copy())
-    out=pd.DataFrame(rows,index=p.index,columns=['gross','net','turnover','cost'])
-    out['nav']=(1+out.net).cumprod(); out['drawdown']=out.nav/out.nav.cummax()-1
-    return out,pd.DataFrame(weights,index=p.index,columns=ASSETS)
+        rows.append((gross,(1+gross)*(1-cost)-1,trade,cost)); weights.append(w.copy())
+    out=pd.DataFrame(rows,index=p.index,columns=['gross','net','turnover','cost']).loc[tar.index.min():]
+    out['nav']=100*(1+out.net).cumprod(); out['drawdown']=out.nav/out.nav.cummax().clip(lower=100)-1
+    return out,pd.DataFrame(weights,index=p.index,columns=ASSETS).loc[out.index]
 
 def metrics(r):
-    s=r.dropna(); n=len(s); nav=(1+s).cumprod(); sd=s.std()*np.sqrt(252)
-    return {'CAGR':float(nav.iloc[-1]**(252/n)-1),'Volatility':float(sd),'Sharpe':float(s.mean()*252/sd) if sd else 0.,'Max drawdown':float((nav/nav.cummax().clip(lower=1)-1).min()),'VaR 95% (daily loss)':float(-s.quantile(.05))}
+    s=r.dropna()
+    if len(s)<2: raise ValueError('Not enough observations for metrics')
+    nav=(1+s).cumprod(); sd=s.std()*np.sqrt(252)
+    return {'CAGR':float(nav.iloc[-1]**(252/len(s))-1),'Volatility':float(sd),'Sharpe':float(s.mean()*252/sd) if sd else 0.,'Max drawdown':float((nav/nav.cummax().clip(lower=1)-1).min()),'VaR 95%':float(-s.quantile(.05))}
 
 def run(p):
-    p=validate_prices(p); s,w=backtest(p); b,_=backtest(p,benchmark=True)
-    first=targets(p).index.min(); s=s.loc[first:]; b=b.loc[first:]; w=w.loc[first:]; mom,vol=signals(p)
-    hold=s.index>=HOLDOUT
+    portfolios={}; weights={}; records=[]
+    for name in STRATEGIES:
+        s,w=backtest(p,name); portfolios[name]=s; weights[name]=w
+        for period,returns in [('Full period',s.net),('2023–2025 holdout',s.loc[HOLDOUT:,'net'])]:
+            records.append({'Period':period,'Strategy':name,**metrics(returns)})
     robust=[]
     for lb in [42,63,126]:
         for c in [0,5,15,30]:
-            a,_=backtest(p,lookback=lb,cost_bps=c)
-            robust.append({'Lookback':lb,'Cost (bps)':c,**metrics(a.loc[HOLDOUT:,'net'])})
-    return s,b,w,mom,vol,pd.DataFrame(robust),{'Strategy':metrics(s.net),'Benchmark':metrics(b.net),'Holdout strategy':metrics(s.net[hold]),'Holdout benchmark':metrics(b.net[hold])}
+            s,_=backtest(p,STRATEGIES[-1],lookback=lb,cost_bps=c)
+            robust.append({'Lookback':lb,'Cost (bps)':c,**metrics(s.loc[HOLDOUT:,'net'])})
+    stresses=[]
+    for label,a,b in [('2018 sell-off','2018-10-01','2018-12-31'),('COVID-19 sell-off','2020-02-19','2020-03-23'),('2022 rates shock','2022-01-01','2022-12-31')]:
+        for name,s in portfolios.items():
+            ret=s.loc[a:b,'net']; stresses.append({'Window':label,'Strategy':name,'Return':(1+ret).prod()-1,'Drawdown':metrics(ret)['Max drawdown']})
+    return portfolios,weights,pd.DataFrame(records),pd.DataFrame(robust),pd.DataFrame(stresses)
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser(); ap.add_argument('--market',action='store_true'); ap.add_argument('--csv'); args=ap.parse_args()
-    if args.market and args.csv: ap.error('Use only one source')
-    p=market_prices() if args.market else validate_prices(pd.read_csv(args.csv,index_col=0,parse_dates=True)) if args.csv else demo_prices()
+    ap=argparse.ArgumentParser(); ap.add_argument('--csv',help='Licensed historical adjusted prices with date index and eight ticker columns'); args=ap.parse_args()
+    p=validate_prices(pd.read_csv(args.csv,index_col=0,parse_dates=True)) if args.csv else market_prices()
     from dashboard import build
-    build(p,'Yahoo Finance adjusted closes (downloaded at run time)' if args.market else 'User-supplied CSV — provenance to be verified' if args.csv else 'SIMULATED DATA — mechanics demonstration, not historical investment performance')
+    build(p,'User-supplied historical adjusted prices' if args.csv else 'Yahoo Finance | dividend- and split-adjusted daily ETF closes via yfinance')

@@ -1,4 +1,4 @@
-name: Build and test research
+name: Build and test historical QIS research
 on:
   push:
     branches: [main]
@@ -11,9 +11,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: historical-qis-build
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,13 +29,13 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: python research.py
-      - name: Save reproducible simulated-data dashboard
+      - name: Publish historical research outputs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs
           if ! git diff --cached --quiet; then
-            git commit -m "Build simulated-data research dashboard"
+            git commit -m "Publish historical cross-asset index research"
             git pull --rebase origin main
             git push origin main
           fi
