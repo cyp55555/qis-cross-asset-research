@@ -4,6 +4,30 @@
 
 Research question: how do trend signals, risk parity and volatility targeting alter the return and risk profile of a diversified cross-asset portfolio after trading costs?
 
+## Research dashboard
+
+[**Open interactive dashboard**](https://cyp55555.github.io/qis-cross-asset-research/) · [Performance metrics](docs/metrics.csv) · [Stress tests](docs/stress.csv) · [Parameter sensitivity](docs/robustness.csv) · [Data provenance](docs/data-source.txt)
+
+Historical data: 2,766 common trading sessions, 2 January 2015 – 31 December 2025; investment starts after the 200-session warm-up.
+
+![Five systematic strategy index levels](docs/performance.png)
+
+### Historical comparison — full investment period
+
+| Strategy | Annualised return | Annualised volatility | Sharpe | Maximum drawdown |
+|---|---:|---:|---:|---:|
+| Equal Weight | 6.98% | 7.08% | 0.99 | -16.35% |
+| Cross-Asset Momentum | 6.19% | 7.74% | 0.81 | -15.93% |
+| Risk Parity | 4.53% | 3.80% | 1.19 | -10.18% |
+| Volatility Targeting | 6.23% | 6.83% | 0.92 | -16.35% |
+| Adaptive Multi-Asset QIS | 4.72% | 5.46% | 0.87 | -7.85% |
+
+**Findings:** Risk Parity achieved the highest historical Sharpe; the adaptive strategy had the smallest full-period drawdown, at the expense of return and Sharpe versus equal weight. The benchmark delivered the highest annualised return. All results are net of modelled transaction costs and use zero cash yield and a zero risk-free rate.
+
+![Adaptive portfolio allocation](docs/allocation.png)
+
+[Verified build and eight passing tests](https://github.com/cyp55555/qis-cross-asset-research/actions/runs/48150183352)
+
 ## Strategy universe
 
 | Strategy | Construction |
